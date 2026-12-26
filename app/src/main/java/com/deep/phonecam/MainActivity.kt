@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.*
@@ -34,18 +37,30 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        info = TextView(this).apply { textSize = 18f; setPadding(32, 64, 32, 32) }
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        fun rounded(color: Long) = GradientDrawable().apply { setColor(color.toInt()); cornerRadius = dp(20).toFloat() }
+        info = TextView(this).apply {
+            textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.3f)
+        }
         preview = PreviewView(this)
         val flip = Button(this).apply {
-            text = "Switch camera"
+            text = "Switch camera"; isAllCaps = false; setTextColor(Color.WHITE)
+            background = rounded(0xFF2563EB)
             setOnClickListener { front = !front; startCamera() }
         }
-        setContentView(LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            background = rounded(0xCC111827)
+            addView(info, LinearLayout.LayoutParams(-1, -2))
+            addView(flip, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(16) })
+        }
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
             fitsSystemWindows = true
-            addView(info)
-            addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(flip)
+            addView(preview, FrameLayout.LayoutParams(-1, -1))
+            addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(16), dp(16), dp(16), dp(16)) })
         })
         startServer()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -68,6 +83,7 @@ class MainActivity : ComponentActivity() {
             val provider = future.get()
             val view = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
             val analysis = ImageAnalysis.Builder()
+                .setTargetResolution(android.util.Size(720, 1280))
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
             analysis.setAnalyzer(camThread) { image ->
