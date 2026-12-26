@@ -9,7 +9,17 @@ jobs:
         with: { python-version: '3.12' }
       - run: pip install customtkinter pyvirtualcam pillow numpy pyinstaller
       - run: pyinstaller --onefile --noconsole --collect-all customtkinter --name PhoneCamDesktop desktop/phonecam.py
+      - name: Get camera driver
+        shell: bash
+        run: |
+          mkdir driver
+          base=https://raw.githubusercontent.com/schellingb/UnityCapture/3ed54c325e0ad71afcf4f246c07e5e17b3d7f2d2
+          for f in Install/UnityCaptureFilter32.dll Install/UnityCaptureFilter64.dll README.md; do
+            curl -fsSL "$base/$f" -o "driver/$(basename $f)"
+          done
+      - run: choco install innosetup -y
+      - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\setup.iss'
       - uses: actions/upload-artifact@v4
         with:
-          name: PhoneCam-desktop
-          path: dist/PhoneCamDesktop.exe
+          name: PhoneCam-setup
+          path: dist/PhoneCamSetup.exe
