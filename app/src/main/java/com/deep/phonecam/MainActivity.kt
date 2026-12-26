@@ -1,0 +1,134 @@
+package com.deep.phonecam
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.os.Bundle
+import android.view.WindowManager
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.*
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import java.io.ByteArrayOutputStream
+import java.net.*
+import java.security.SecureRandom
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+
+class MainActivity : ComponentActivity() {
+    @Volatile private var frame: ByteArray? = null
+    private var server: ServerSocket? = null
+    private var front = false
+    private val pin = (100000 + SecureRandom().nextInt(900000)).toString()
+    private val camThread = Executors.newSingleThreadExecutor()
+    private lateinit var preview: PreviewView
+    private lateinit var info: TextView
+
+    private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) startCamera() else info.text = "Camera permission is needed"
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        info = TextView(this).apply { textSize = 18f; setPadding(32, 64, 32, 32) }
+        preview = PreviewView(this)
+        val flip = Button(this).apply {
+            text = "Switch camera"
+            setOnClickListener { front = !front; startCamera() }
+        }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            fitsSystemWindows = true
+            addView(info)
+            addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(flip)
+        })
+        startServer()
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
+        else ask.launch(Manifest.permission.CAMERA)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val ip = NetworkInterface.getNetworkInterfaces().toList()
+            .sortedByDescending { it.name.startsWith("wlan") }
+            .flatMap { it.inetAddresses.toList() }
+            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
+        info.text = if (ip == null) "Connect to Wi-Fi, then reopen the app"
+            else "On your PC open:\nhttp://$ip:8080\nPIN: $pin"
+    }
+
+    private fun startCamera() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            val provider = future.get()
+            val view = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+            val analysis = ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .build()
+            analysis.setAnalyzer(camThread) { image ->
+                image.use {
+                    val m = Matrix().apply { postRotate(it.imageInfo.rotationDegrees.toFloat()) }
+                    val raw = it.toBitmap()
+                    val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+                    val out = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                    frame = out.toByteArray()
+                }
+            }
+            provider.unbindAll()
+            val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+            provider.bindToLifecycle(this, selector, view, analysis)
+        }, mainExecutor())
+    }
+
+    private fun mainExecutor() = androidx.core.content.ContextCompat.getMainExecutor(this)
+
+    private fun startServer() = thread {
+        try {
+            val s = ServerSocket(8080)
+            server = s
+            while (true) { val c = s.accept(); thread { serve(c) } }
+        } catch (_: Exception) { }
+    }
+
+    private fun serve(client: Socket) {
+        try {
+            client.use { c ->
+                c.soTimeout = 5000
+                val path = c.getInputStream().bufferedReader().readLine()?.split(" ")?.getOrNull(1) ?: return
+                val out = c.getOutputStream()
+                fun send(s: String) = out.write(s.toByteArray())
+                fun page(body: String) = send("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n$body")
+                val ok = path.substringAfter("pin=", "") == pin
+                if (path.startsWith("/video") && ok) {
+                    send("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=f\r\n\r\n")
+                    var last: ByteArray? = null
+                    while (!isDestroyed) {
+                        val f = frame
+                        if (f != null && f !== last) {
+                            send("--f\r\nContent-Type: image/jpeg\r\nContent-Length: ${f.size}\r\n\r\n")
+                            out.write(f); send("\r\n"); out.flush(); last = f
+                        }
+                        Thread.sleep(30)
+                    }
+                } else if (ok) {
+                    page("<body style='margin:0;background:#000'><img src='/video?pin=$pin' style='width:100vw;height:100vh;object-fit:contain'>")
+                } else {
+                    if (path.contains("pin=")) synchronized(this) { Thread.sleep(1000) }
+                    page("<form>PIN: <input name='pin' autofocus><button>View</button></form>")
+                }
+            }
+        } catch (_: Exception) { }
+    }
+
+    override fun onDestroy() {
+        server?.close()
+        camThread.shutdown()
+        super.onDestroy()
+    }
+}
