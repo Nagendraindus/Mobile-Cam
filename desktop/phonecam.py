@@ -1,21 +1,35 @@
-import io, threading, urllib.request
-import tkinter as tk
+import io, json, os, re, threading, urllib.request
+from pathlib import Path
+import customtkinter as ctk
 import numpy as np
 import pyvirtualcam
 from PIL import Image, ImageOps
 
-status, stop, worker = "Enter the address and PIN shown on your phone", threading.Event(), None
+CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "phonecam.json"
+status, color, latest = "Ready", "gray", None
+stop, worker = threading.Event(), None
 
-def run(ip, pin):
-    global status
+def clean_ip(text):
+    text = re.sub(r"^\s*https?://", "", text.strip(), flags=re.I)
+    return re.split(r"[:/?]", text)[0]
+
+def open_camera():
+    try:  # Unity Capture, which can be installed as "PhoneCam"
+        return pyvirtualcam.Camera(width=1280, height=720, fps=30, backend="unitycapture")
+    except Exception:  # otherwise OBS Virtual Camera
+        return pyvirtualcam.Camera(width=1280, height=720, fps=30)
+
+def run(host, code):
+    global status, color, latest
     try:
-        status = "Connecting..."
-        with urllib.request.urlopen(f"http://{ip}:8080/video?pin={pin}", timeout=10) as r:
+        status, color = "Connecting...", "orange"
+        with urllib.request.urlopen(f"http://{host}:8080/video?pin={code}", timeout=10) as r:
             if not r.headers.get("Content-Type", "").startswith("multipart"):
-                status = "Wrong PIN"
+                status, color = "Wrong PIN", "red"
                 return
-            with pyvirtualcam.Camera(width=1280, height=720, fps=30) as cam:
-                status = f"Live. In your call app pick: {cam.device}"
+            CONFIG.write_text(json.dumps({"ip": host}))
+            with open_camera() as cam:
+                status, color = f"Live on: {cam.device}", "green"
                 while not stop.is_set():
                     line = r.readline()
                     if not line:
@@ -24,33 +38,68 @@ def run(ip, pin):
                         size = int(line.split(b":")[1])
                         r.readline()
                         img = Image.open(io.BytesIO(r.read(size))).convert("RGB")
-                        cam.send(np.array(ImageOps.pad(img, (1280, 720))))
-        status = "Stopped"
+                        latest = ImageOps.pad(img, (1280, 720))
+                        cam.send(np.array(latest))
+        status, color = "Stopped", "gray"
     except Exception as e:
-        status = f"Error: {e}"
+        status, color = f"Error: {e}", "red"
+    finally:
+        latest = None
 
-def start():
-    global worker
+def toggle():
+    global worker, status, color
     if worker and worker.is_alive():
+        stop.set()
+        return
+    host, code = clean_ip(ip.get()), pin.get().strip()
+    if not host or not code:
+        status, color = "Enter the IP and PIN", "red"
         return
     stop.clear()
-    worker = threading.Thread(target=run, args=(ip.get().strip(), pin.get().strip()), daemon=True)
+    worker = threading.Thread(target=run, args=(host, code), daemon=True)
     worker.start()
 
-root = tk.Tk()
-root.title("PhoneCam Desktop")
-root.geometry("380x260")
-tk.Label(root, text="Phone IP (e.g. 192.168.1.5)").pack(pady=(16, 0))
-ip = tk.Entry(root, justify="center"); ip.pack()
-tk.Label(root, text="PIN").pack(pady=(8, 0))
-pin = tk.Entry(root, justify="center"); pin.pack()
-tk.Button(root, text="Start webcam", command=start).pack(pady=(12, 4))
-tk.Button(root, text="Stop", command=stop.set).pack()
-label = tk.Label(root, wraplength=350); label.pack(pady=8)
+ctk.set_appearance_mode("dark")
+app = ctk.CTk()
+app.title("PhoneCam")
+app.geometry("820x420")
+app.resizable(False, False)
 
+side = ctk.CTkFrame(app, width=260, corner_radius=0)
+side.pack(side="left", fill="y")
+side.pack_propagate(False)
+ctk.CTkLabel(side, text="PhoneCam", font=("Segoe UI", 26, "bold")).pack(pady=(28, 4))
+ctk.CTkLabel(side, text="Your phone as a webcam", text_color="gray").pack(pady=(0, 24))
+ip = ctk.CTkEntry(side, placeholder_text="Phone IP", width=210, height=38)
+ip.pack(pady=6)
+pin = ctk.CTkEntry(side, placeholder_text="PIN", width=210, height=38)
+pin.pack(pady=6)
+button = ctk.CTkButton(side, text="Start webcam", width=210, height=42, command=toggle)
+button.pack(pady=18)
+label = ctk.CTkLabel(side, wraplength=220)
+label.pack(pady=4)
+view = ctk.CTkLabel(app, text="Preview", width=528, height=297, fg_color="black", corner_radius=12)
+view.pack(side="right", padx=16)
+
+try:
+    ip.insert(0, json.loads(CONFIG.read_text())["ip"])
+except Exception:
+    pass
+app.bind("<Return>", lambda e: toggle())
+
+shown = None
 def refresh():
-    label.config(text=status)
-    root.after(300, refresh)
+    global shown
+    label.configure(text=status, text_color=color)
+    busy = worker is not None and worker.is_alive()
+    button.configure(text="Stop" if busy else "Start webcam")
+    if latest is not shown:
+        shown = latest
+        if shown is None:
+            view.configure(image=ctk.CTkImage(Image.new("RGB", (16, 9)), size=(528, 297)), text="Preview")
+        else:
+            view.configure(image=ctk.CTkImage(shown, size=(528, 297)), text="")
+    app.after(66, refresh)
 
 refresh()
-root.mainloop()
+app.mainloop()
