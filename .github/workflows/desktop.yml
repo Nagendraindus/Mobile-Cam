@@ -7,8 +7,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - run: pip install pyvirtualcam pillow numpy pyinstaller
-      - run: pyinstaller --onefile --noconsole --name PhoneCamDesktop desktop/phonecam.py
+      - run: pip install customtkinter pyvirtualcam pillow numpy pyinstaller
+      - run: pyinstaller --onefile --noconsole --collect-all customtkinter --name PhoneCamDesktop desktop/phonecam.py
       - uses: actions/upload-artifact@v4
         with:
           name: PhoneCam-desktop
