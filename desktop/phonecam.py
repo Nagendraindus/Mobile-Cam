@@ -3,12 +3,31 @@ from pathlib import Path
 import customtkinter as ctk
 import numpy as np
 import pyvirtualcam
-from PIL import Image, ImageOps
+from PIL import Image, ImageEnhance, ImageOps
 
 CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "phonecam.json"
 status, color, latest = "Ready", "gray", None
 stop, worker = threading.Event(), None
 found, opts = None, {"mirror": False, "rotate": 0}
+
+DEFAULTS = {"auto": False, "brightness": 1.0, "contrast": 1.0, "saturation": 1.0,
+            "warmth": 0.0, "sharpness": 1.0}
+fx = dict(DEFAULTS)
+
+def enhance(img):  # effects left at their default are skipped
+    if fx["auto"]:
+        img = ImageOps.autocontrast(img, cutoff=1, preserve_tone=True)
+    for name, tool in (("brightness", ImageEnhance.Brightness), ("contrast", ImageEnhance.Contrast),
+                       ("saturation", ImageEnhance.Color), ("sharpness", ImageEnhance.Sharpness)):
+        if abs(fx[name] - 1) > 0.02:
+            img = tool(img).enhance(fx[name])
+    warm = fx["warmth"]
+    if abs(warm) > 0.01:
+        r, g, b = img.split()
+        r = r.point(lambda v: min(255, int(v * (1 + warm))))
+        b = b.point(lambda v: min(255, int(v * (1 - warm))))
+        img = Image.merge("RGB", (r, g, b))
+    return img
 
 def load():
     try:
@@ -74,6 +93,7 @@ def run(host, code):
                         size = int(line.split(b":")[1])
                         r.readline()
                         img = Image.open(io.BytesIO(r.read(size))).convert("RGB")
+                        img = enhance(img)
                         if opts["rotate"]:
                             img = img.rotate(-opts["rotate"], expand=True)
                         if opts["mirror"]:
@@ -104,7 +124,7 @@ app = ctk.CTk()
 app.title("PhoneCam")
 icon = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "phonecam.ico"
 app.after(300, lambda: app.iconbitmap(str(icon)))
-app.geometry("820x560")
+app.geometry("820x620")
 app.resizable(False, False)
 
 side = ctk.CTkFrame(app, width=260, corner_radius=0)
@@ -129,6 +149,45 @@ ip.insert(0, cfg.get("ip", ""))
 pin.insert(0, cfg.get("pin", ""))
 opts.update(mirror=cfg.get("mirror", False), rotate=cfg.get("rotate", 0))
 
+fx.update(cfg.get("fx", {}))
+panel = None
+
+def set_fx(name, value):
+    fx[name] = value
+    save(fx=fx)
+
+def reset_fx():
+    global panel
+    fx.update(DEFAULTS)
+    save(fx=fx)
+    panel.destroy()
+    panel = None
+    open_enhance()
+
+def open_enhance():
+    global panel
+    if panel is not None and panel.winfo_exists():
+        panel.focus()
+        return
+    panel = ctk.CTkToplevel(app)
+    panel.title("Enhance")
+    panel.geometry("300x470")
+    panel.resizable(False, False)
+    panel.attributes("-topmost", True)
+    auto = ctk.CTkSwitch(panel, text="Auto-enhance", command=lambda: set_fx("auto", bool(auto.get())))
+    auto.pack(pady=(20, 8))
+    if fx["auto"]:
+        auto.select()
+    for name, low, high in (("brightness", 0.5, 1.5), ("contrast", 0.5, 1.5), ("saturation", 0.0, 2.0),
+                            ("warmth", -0.25, 0.25), ("sharpness", 0.0, 3.0)):
+        ctk.CTkLabel(panel, text=name.title()).pack(pady=(8, 0))
+        slider = ctk.CTkSlider(panel, from_=low, to=high, width=240, command=lambda v, n=name: set_fx(n, v))
+        slider.set(fx[name])
+        slider.pack()
+    ctk.CTkButton(panel, text="Reset", command=reset_fx).pack(pady=20)
+
+ctk.CTkButton(side, text="Enhance", width=210, fg_color="#374151", command=open_enhance).pack(pady=(8, 4))
+
 def set_option(key, value):
     opts[key] = value
     save(**{key: value})
@@ -139,7 +198,7 @@ def show_preview():
         view.pack(side="right", padx=16)
     else:
         view.pack_forget()
-    app.geometry("820x560" if on else "260x560")
+    app.geometry("820x620" if on else "260x620")
     save(preview=on)
 
 mirror = ctk.CTkSwitch(side, text="Mirror", command=lambda: set_option("mirror", bool(mirror.get())))
