@@ -76,6 +76,10 @@ class MainActivity : ComponentActivity() {
         info.text = if (ip == null) "Connect to Wi-Fi, then reopen the app"
             else "On your PC open:\nhttp://$ip:8080\nPIN: $pin"
     }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        startCamera()
+    }
 
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
@@ -83,7 +87,7 @@ class MainActivity : ComponentActivity() {
             val provider = future.get()
             val view = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
             val analysis = ImageAnalysis.Builder()
-                .setTargetResolution(android.util.Size(720, 1280))
+                .setTargetResolution(if (resources.configuration.orientation == 2) android.util.Size(1280, 720) else android.util.Size(720, 1280))
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
             analysis.setAnalyzer(camThread) { image ->
