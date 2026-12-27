@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
     private var server: ServerSocket? = null
     private var front = false
     private var camera: Camera? = null
+    private var photo: ImageCapture? = null
     private var torch = false
     private lateinit var torchButton: Button
     private lateinit var zoom: SeekBar
@@ -178,7 +179,13 @@ class MainActivity : ComponentActivity() {
             }
             provider.unbindAll()
             val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-            camera = provider.bindToLifecycle(this, selector, view, analysis)
+            val still = ImageCapture.Builder().build()
+            camera = try {
+                provider.bindToLifecycle(this, selector, view, analysis, still).also { photo = still }
+            } catch (e: IllegalArgumentException) {
+                photo = null
+                provider.bindToLifecycle(this, selector, view, analysis)
+            }
             torch = false
             torchButton.text = "Flash: Off"
             zoom.progress = 0
@@ -195,6 +202,27 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) { }
     }
 
+    private fun takePhoto(): ByteArray? {
+        var result: ByteArray? = null
+        val done = java.util.concurrent.CountDownLatch(1)
+        runOnUiThread {
+            val still = photo
+            if (still == null) done.countDown()
+            else still.takePicture(camThread, object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    image.use {
+                        val buffer = it.planes[0].buffer
+                        result = ByteArray(buffer.remaining()).also { bytes -> buffer.get(bytes) }
+                    }
+                    done.countDown()
+                }
+                override fun onError(e: ImageCaptureException) { done.countDown() }
+            })
+        }
+        done.await(8, java.util.concurrent.TimeUnit.SECONDS)
+        return result
+    }
+
     private fun serve(client: Socket) {
         try {
             client.use { c ->
@@ -204,7 +232,14 @@ class MainActivity : ComponentActivity() {
                 fun send(s: String) = out.write(s.toByteArray())
                 fun page(body: String) = send("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n$body")
                 val ok = path.substringAfter("pin=", "") == pin
-                if (path.startsWith("/video") && ok) {
+                if (path.startsWith("/photo") && ok) {
+                    val jpg = takePhoto()
+                    if (jpg == null) send("HTTP/1.1 503 Unavailable\r\nConnection: close\r\n\r\n")
+                    else {
+                        send("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpg.size}\r\nConnection: close\r\n\r\n")
+                        out.write(jpg)
+                    }
+                } else if (path.startsWith("/video") && ok) {
                     send("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=f\r\n\r\n")
                     var last: ByteArray? = null
                     while (!isDestroyed && path.substringAfter("pin=", "") == pin) {
