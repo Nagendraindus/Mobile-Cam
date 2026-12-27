@@ -4,10 +4,20 @@ Use your Android phone as a webcam for your Windows PC over Wi-Fi.
 
 ## Features
 
-- Live video from the front or back camera
+**Camera and connection**
 - Appears as **PhoneCam** in Zoom, Meet, Teams and similar apps
-- Desktop app with live preview, which remembers the phone’s IP
-- 6-digit PIN, newly generated when the app starts
+- Finds your phone automatically and remembers the PIN
+- Front or back camera, zoom, flash and tap to focus
+
+**Picture**
+- Mirror and rotate
+- Auto-enhance, brightness, contrast, saturation, warmth and sharpness
+- Show or hide the preview
+
+**Capture**
+- **Snapshot:** saves the current video frame
+- **Camera:** takes a photo with the phone
+- Photos are saved to `Pictures\PhoneCam`
 
 ## Requirements
 
@@ -17,32 +27,34 @@ Use your Android phone as a webcam for your Windows PC over Wi-Fi.
 
 ## Install
 
-Download the builds from the **Actions** tab (sign in to GitHub):
+Download from this repository’s **Releases** page:
 
-1. `PhoneCam-apk`: unzip and install `app-debug.apk` on the phone.
-2. `PhoneCam-setup`: unzip and run `PhoneCamSetup.exe` on the PC.
+1. On the phone, install the `.apk` file. Allow installs from unknown apps if asked.
+2. On the PC, run `PhoneCamSetup.exe`.
 
 ## Use
 
 1. Open PhoneCam on the phone and keep it on screen.
-2. Open PhoneCam on the PC, enter the IP and PIN shown on the phone, then click **Start webcam**.
-3. In your call app, choose the **PhoneCam** camera.
+2. Open PhoneCam on the PC. It searches for the phone (or type the IP).
+3. Enter the PIN shown on the phone and click **Start webcam**.
+4. In your call app, choose the **PhoneCam** camera.
 
-You can also view it in a browser at `http://<phone-ip>:8080`.
+For a wide picture, turn on auto-rotate and hold the phone sideways.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| Cannot connect | Check both devices are on the same Wi-Fi, not a guest network |
+| Phone not found | Use the same Wi-Fi (not a guest network), allow PhoneCam through Windows Firewall, or type the IP |
 | Wrong PIN | Enter the PIN currently shown on the phone |
 | Camera not listed | Restart the call app |
-| New APK will not install | Uninstall the old app first |
+| Files in use while uninstalling | Close Chrome and call apps, then restart the PC if asked |
 
-## Limitations
+## Privacy and limitations
 
-- No microphone audio
 - Video is **not encrypted**, so use trusted networks only
+- The PC stores the PIN as plain text
+- No microphone audio or video recording
 - The installer is not code-signed, so Windows may show a warning
 
 ## Project layout
@@ -56,4 +68,4 @@ You can also view it in a browser at `http://<phone-ip>:8080`.
 
 ## Credits
 
-The virtual camera uses the driver from [Unity Capture](https://github.com/schellingb/UnityCapture) by its authors, under its own license terms.
+The virtual camera uses the driver from [Unity Capture](https://github.com/schellingb/UnityCapture), under its own license terms.
