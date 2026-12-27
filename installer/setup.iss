@@ -1,5 +1,8 @@
 [Setup]
 AppName=PhoneCam
+AppPublisher=Deep
+SetupIconFile=..\desktop\phonecam.ico
+UninstallDisplayIcon={app}\PhoneCamDesktop.exe
 AppVersion=1.0
 DefaultDirName={autopf}\PhoneCam
 DefaultGroupName=PhoneCam

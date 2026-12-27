@@ -1,4 +1,4 @@
-import io, json, os, re, socket, threading, urllib.request
+import io, json, os, re, socket, sys, threading, urllib.request
 from pathlib import Path
 import customtkinter as ctk
 import numpy as np
@@ -102,6 +102,8 @@ def toggle():
 ctk.set_appearance_mode("dark")
 app = ctk.CTk()
 app.title("PhoneCam")
+icon = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "phonecam.ico"
+app.after(300, lambda: app.iconbitmap(str(icon)))
 app.geometry("820x560")
 app.resizable(False, False)
 
