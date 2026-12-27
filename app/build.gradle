@@ -1,5 +1,16 @@
 plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
 android {
+    signingConfigs {
+        debug {
+            def ks = System.getenv('KEYSTORE_FILE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('KEYSTORE_PASS')
+                keyAlias 'phonecam'
+                keyPassword System.getenv('KEYSTORE_PASS')
+            }
+        }
+    }
     namespace 'com.deep.phonecam'
     compileSdk 34
     defaultConfig { applicationId 'com.deep.phonecam'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
