@@ -8,10 +8,11 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 OutputDir=..\dist
 OutputBaseFilename=PhoneCamSetup
+CloseApplicationsFilter=*.exe
 
 [Files]
 Source: "..\dist\PhoneCamDesktop.exe"; DestDir: "{app}"
-Source: "..\driver\*"; DestDir: "{app}\driver"
+Source: "..\driver\*"; DestDir: "{app}\driver"; Flags: onlyifdoesntexist uninsrestartdelete
 
 [Icons]
 Name: "{group}\PhoneCam"; Filename: "{app}\PhoneCamDesktop.exe"
