@@ -29,7 +29,8 @@ class MainActivity : ComponentActivity() {
     private var torch = false
     private lateinit var torchButton: Button
     private lateinit var zoom: SeekBar
-    private val pin = (100000 + SecureRandom().nextInt(900000)).toString()
+    @Volatile private var pin = ""
+    private var beacon: DatagramSocket? = null
     private val camThread = Executors.newSingleThreadExecutor()
     private lateinit var preview: PreviewView
     private lateinit var info: TextView
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        pin = getPreferences(MODE_PRIVATE).getString("pin", null) ?: newPin()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
         fun rounded(color: Long) = GradientDrawable().apply { setColor(color.toInt()); cornerRadius = dp(20).toFloat() }
@@ -97,6 +99,11 @@ class MainActivity : ComponentActivity() {
                 addView(flip, LinearLayout.LayoutParams(0, dp(52), 1f))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
+        card.addView(Button(this).apply {
+            text = "Reset PIN"; isAllCaps = false; setTextColor(Color.WHITE)
+            background = rounded(0xFF374151)
+            setOnClickListener { pin = newPin(); showAddress() }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             fitsSystemWindows = true
@@ -104,12 +111,39 @@ class MainActivity : ComponentActivity() {
             addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(16), dp(16), dp(16), dp(16)) })
         })
         startServer()
+        startDiscovery()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else ask.launch(Manifest.permission.CAMERA)
     }
 
     override fun onResume() {
         super.onResume()
+        showAddress()
+    }
+
+    private fun newPin(): String {
+        val p = (100000 + SecureRandom().nextInt(900000)).toString()
+        getPreferences(MODE_PRIVATE).edit().putString("pin", p).apply()
+        return p
+    }
+
+    private fun startDiscovery() = thread {
+        try {
+            val s = DatagramSocket(8765)
+            beacon = s
+            val packet = DatagramPacket(ByteArray(64), 64)
+            while (true) {
+                packet.length = 64
+                s.receive(packet)
+                if (String(packet.data, 0, packet.length) == "PHONECAM?") {
+                    val reply = "PHONECAM!".toByteArray()
+                    s.send(DatagramPacket(reply, reply.size, packet.socketAddress))
+                }
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun showAddress() {
         val ip = NetworkInterface.getNetworkInterfaces().toList()
             .sortedByDescending { it.name.startsWith("wlan") }
             .flatMap { it.inetAddresses.toList() }
@@ -173,7 +207,7 @@ class MainActivity : ComponentActivity() {
                 if (path.startsWith("/video") && ok) {
                     send("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=f\r\n\r\n")
                     var last: ByteArray? = null
-                    while (!isDestroyed) {
+                    while (!isDestroyed && path.substringAfter("pin=", "") == pin) {
                         val f = frame
                         if (f != null && f !== last) {
                             send("--f\r\nContent-Type: image/jpeg\r\nContent-Length: ${f.size}\r\n\r\n")
@@ -193,6 +227,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         server?.close()
+        beacon?.close()
         camThread.shutdown()
         super.onDestroy()
     }
