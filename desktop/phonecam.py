@@ -1,4 +1,4 @@
-import io, json, os, re, threading, urllib.request
+import io, json, os, re, socket, threading, urllib.request
 from pathlib import Path
 import customtkinter as ctk
 import numpy as np
@@ -8,6 +8,42 @@ from PIL import Image, ImageOps
 CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "phonecam.json"
 status, color, latest = "Ready", "gray", None
 stop, worker = threading.Event(), None
+found, opts = None, {"mirror": False, "rotate": 0}
+
+def load():
+    try:
+        return json.loads(CONFIG.read_text())
+    except Exception:
+        return {}
+
+def save(**values):
+    CONFIG.write_text(json.dumps({**load(), **values}))
+
+def discover():
+    global found, status, color
+    status, color = "Searching for phone...", "orange"
+    try:
+        hosts = socket.gethostbyname_ex(socket.gethostname())[2]
+        for local in hosts:  # try every network adapter
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                s.settimeout(1.5)
+                try:
+                    s.bind((local, 0))
+                    s.sendto(b"PHONECAM?", ("255.255.255.255", 8765))
+                    data, addr = s.recvfrom(64)
+                    if data == b"PHONECAM!":
+                        found, status, color = addr[0], "Phone found", "green"
+                        return
+                except OSError:
+                    pass
+        status, color = "Phone not found. Open the phone app or type the IP", "gray"
+    except OSError as e:
+        status, color = f"Search failed: {e}", "red"
+
+def search():
+    if not (worker and worker.is_alive()):
+        threading.Thread(target=discover, daemon=True).start()
 
 def clean_ip(text):
     text = re.sub(r"^\s*https?://", "", text.strip(), flags=re.I)
@@ -27,7 +63,7 @@ def run(host, code):
             if not r.headers.get("Content-Type", "").startswith("multipart"):
                 status, color = "Wrong PIN", "red"
                 return
-            CONFIG.write_text(json.dumps({"ip": host}))
+            save(ip=host, pin=code)
             with open_camera() as cam:
                 status, color = f"Live on: {cam.device}", "green"
                 while not stop.is_set():
@@ -38,6 +74,10 @@ def run(host, code):
                         size = int(line.split(b":")[1])
                         r.readline()
                         img = Image.open(io.BytesIO(r.read(size))).convert("RGB")
+                        if opts["rotate"]:
+                            img = img.rotate(-opts["rotate"], expand=True)
+                        if opts["mirror"]:
+                            img = ImageOps.mirror(img)
                         latest = ImageOps.pad(img, (1280, 720))
                         cam.send(np.array(latest))
         status, color = "Stopped", "gray"
@@ -62,7 +102,7 @@ def toggle():
 ctk.set_appearance_mode("dark")
 app = ctk.CTk()
 app.title("PhoneCam")
-app.geometry("820x420")
+app.geometry("820x560")
 app.resizable(False, False)
 
 side = ctk.CTkFrame(app, width=260, corner_radius=0)
@@ -81,15 +121,46 @@ label.pack(pady=4)
 view = ctk.CTkLabel(app, text="Preview", width=528, height=297, fg_color="black", corner_radius=12)
 view.pack(side="right", padx=16)
 
-try:
-    ip.insert(0, json.loads(CONFIG.read_text())["ip"])
-except Exception:
-    pass
+ctk.CTkButton(side, text="Find phone", width=210, fg_color="#374151", command=search).pack(before=ip, pady=(0, 6))
+cfg = load()
+ip.insert(0, cfg.get("ip", ""))
+pin.insert(0, cfg.get("pin", ""))
+opts.update(mirror=cfg.get("mirror", False), rotate=cfg.get("rotate", 0))
+
+def set_option(key, value):
+    opts[key] = value
+    save(**{key: value})
+
+def show_preview():
+    on = bool(preview_on.get())
+    if on:
+        view.pack(side="right", padx=16)
+    else:
+        view.pack_forget()
+    app.geometry("820x560" if on else "260x560")
+    save(preview=on)
+
+mirror = ctk.CTkSwitch(side, text="Mirror", command=lambda: set_option("mirror", bool(mirror.get())))
+mirror.pack(pady=4)
+if opts["mirror"]:
+    mirror.select()
+turn = ctk.CTkOptionMenu(side, values=["Rotate 0°", "Rotate 90°", "Rotate 180°", "Rotate 270°"], width=210,
+                         command=lambda v: set_option("rotate", int(re.sub(r"\D", "", v))))
+turn.set(f"Rotate {opts['rotate']}°")
+turn.pack(pady=4)
+preview_on = ctk.CTkSwitch(side, text="Show preview", command=show_preview)
+preview_on.pack(pady=4)
+if cfg.get("preview", True):
+    preview_on.select()
 app.bind("<Return>", lambda e: toggle())
 
 shown = None
 def refresh():
-    global shown
+    global shown, found
+    if found:
+        ip.delete(0, "end")
+        ip.insert(0, found)
+        found = None
     label.configure(text=status, text_color=color)
     busy = worker is not None and worker.is_alive()
     button.configure(text="Stop" if busy else "Start webcam")
@@ -101,5 +172,7 @@ def refresh():
             view.configure(image=ctk.CTkImage(shown, size=(528, 297)), text="")
     app.after(66, refresh)
 
+show_preview()
+search()
 refresh()
 app.mainloop()
