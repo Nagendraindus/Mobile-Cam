@@ -25,6 +25,10 @@ class MainActivity : ComponentActivity() {
     @Volatile private var frame: ByteArray? = null
     private var server: ServerSocket? = null
     private var front = false
+    private var camera: Camera? = null
+    private var torch = false
+    private lateinit var torchButton: Button
+    private lateinit var zoom: SeekBar
     private val pin = (100000 + SecureRandom().nextInt(900000)).toString()
     private val camThread = Executors.newSingleThreadExecutor()
     private lateinit var preview: PreviewView
@@ -49,12 +53,49 @@ class MainActivity : ComponentActivity() {
             background = rounded(0xFF2563EB)
             setOnClickListener { front = !front; startCamera() }
         }
+        torchButton = Button(this).apply {
+            text = "Flash: Off"; isAllCaps = false; setTextColor(Color.WHITE)
+            background = rounded(0xFF374151)
+            setOnClickListener {
+                val c = camera ?: return@setOnClickListener
+                if (!c.cameraInfo.hasFlashUnit()) {
+                    Toast.makeText(context, "No flash on this camera", Toast.LENGTH_SHORT).show()
+                } else {
+                    torch = !torch
+                    c.cameraControl.enableTorch(torch)
+                    text = if (torch) "Flash: On" else "Flash: Off"
+                }
+            }
+        }
+        zoom = SeekBar(this).apply {
+            max = 100
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    camera?.cameraControl?.setLinearZoom(value / 100f)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {}
+            })
+        }
+        preview.setOnTouchListener { _, e ->
+            if (e.action == android.view.MotionEvent.ACTION_UP) {
+                val point = preview.meteringPointFactory.createPoint(e.x, e.y)
+                camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+            }
+            true
+        }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(20))
             background = rounded(0xCC111827)
             addView(info, LinearLayout.LayoutParams(-1, -2))
-            addView(flip, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(16) })
+            addView(TextView(context).apply { text = "Zoom"; setTextColor(Color.LTGRAY) },
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
+            addView(zoom, LinearLayout.LayoutParams(-1, dp(40)))
+            addView(LinearLayout(context).apply {
+                addView(torchButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(8) })
+                addView(flip, LinearLayout.LayoutParams(0, dp(52), 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -76,6 +117,7 @@ class MainActivity : ComponentActivity() {
         info.text = if (ip == null) "Connect to Wi-Fi, then reopen the app"
             else "On your PC open:\nhttp://$ip:8080\nPIN: $pin"
     }
+
     override fun onConfigurationChanged(c: android.content.res.Configuration) {
         super.onConfigurationChanged(c)
         startCamera()
@@ -102,7 +144,10 @@ class MainActivity : ComponentActivity() {
             }
             provider.unbindAll()
             val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-            provider.bindToLifecycle(this, selector, view, analysis)
+            camera = provider.bindToLifecycle(this, selector, view, analysis)
+            torch = false
+            torchButton.text = "Flash: Off"
+            zoom.progress = 0
         }, mainExecutor())
     }
 
