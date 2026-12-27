@@ -1,9 +1,9 @@
-import io, json, os, re, socket, sys, threading, urllib.request
+import io, json, os, re, socket, sys, threading, time, urllib.request
 from pathlib import Path
 import customtkinter as ctk
 import numpy as np
 import pyvirtualcam
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "phonecam.json"
 status, color, latest = "Ready", "gray", None
@@ -28,6 +28,36 @@ def enhance(img):  # effects left at their default are skipped
         b = b.point(lambda v: min(255, int(v * (1 - warm))))
         img = Image.merge("RGB", (r, g, b))
     return img
+
+note = ""
+
+def capture(mode, host, code):
+    global note
+    try:
+        if mode == "Snapshot":
+            if latest is None:
+                note = "Start the webcam first"
+                return
+            img = latest.copy()
+        else:
+            note = "Taking photo..."
+            with urllib.request.urlopen(f"http://{host}:8080/photo?pin={code}", timeout=15) as r:
+                if r.headers.get("Content-Type") != "image/jpeg":
+                    note = "Wrong PIN or old phone app"
+                    return
+                img = ImageOps.exif_transpose(Image.open(io.BytesIO(r.read()))).convert("RGB")
+            img = enhance(img)
+            if opts["rotate"]:
+                img = img.rotate(-opts["rotate"], expand=True)
+            if opts["mirror"]:
+                img = ImageOps.mirror(img)
+        folder = Path.home() / "Pictures" / "PhoneCam"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"PhoneCam_{time.strftime('%Y%m%d_%H%M%S')}_{time.time_ns() % 1000000}.jpg"
+        img.save(folder / name, quality=95)
+        note = "Saved to Pictures\\PhoneCam"
+    except Exception as e:
+        note = f"Capture failed: {e}"
 
 def load():
     try:
@@ -124,7 +154,7 @@ app = ctk.CTk()
 app.title("PhoneCam")
 icon = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "phonecam.ico"
 app.after(300, lambda: app.iconbitmap(str(icon)))
-app.geometry("820x620")
+app.geometry("820x740")
 app.resizable(False, False)
 
 side = ctk.CTkFrame(app, width=260, corner_radius=0)
@@ -188,6 +218,25 @@ def open_enhance():
 
 ctk.CTkButton(side, text="Enhance", width=210, fg_color="#374151", command=open_enhance).pack(pady=(8, 4))
 
+def shutter_icon():
+    im = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse((8, 8, 248, 248), outline="white", width=14)
+    d.ellipse((40, 40, 216, 216), fill="white")
+    return ctk.CTkImage(im, size=(56, 56))
+
+def shoot():
+    args = (mode.get(), clean_ip(ip.get()), pin.get().strip())
+    threading.Thread(target=capture, args=args, daemon=True).start()
+
+mode = ctk.CTkSegmentedButton(side, values=["Snapshot", "Camera"], width=210)
+mode.set("Snapshot")
+mode.pack(pady=(8, 4))
+ctk.CTkButton(side, text="", image=shutter_icon(), width=64, height=64, corner_radius=32,
+              fg_color="transparent", hover_color="#374151", command=shoot).pack()
+shot = ctk.CTkLabel(side, text="", wraplength=220, height=20)
+shot.pack()
+
 def set_option(key, value):
     opts[key] = value
     save(**{key: value})
@@ -198,7 +247,7 @@ def show_preview():
         view.pack(side="right", padx=16)
     else:
         view.pack_forget()
-    app.geometry("820x620" if on else "260x620")
+    app.geometry("820x740" if on else "260x740")
     save(preview=on)
 
 mirror = ctk.CTkSwitch(side, text="Mirror", command=lambda: set_option("mirror", bool(mirror.get())))
@@ -223,6 +272,7 @@ def refresh():
         ip.insert(0, found)
         found = None
     label.configure(text=status, text_color=color)
+    shot.configure(text=note)
     busy = worker is not None and worker.is_alive()
     button.configure(text="Stop" if busy else "Start webcam")
     if latest is not shown:
